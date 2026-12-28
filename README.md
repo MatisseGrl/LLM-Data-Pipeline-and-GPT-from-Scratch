@@ -1,62 +1,77 @@
-# piscine_Lab : Feed the Beast
+# LLM Data Pipeline & GPT from Scratch
 
-Un mini-GPT codé de zéro, puis le meilleur dataset français possible construit à partir du web brut, pour une compétition où le modèle et le budget de calcul sont les mêmes pour tous : seule la donnée fait la différence.
+**A small GPT written from scratch, then a French training dataset built from raw web data to make a fixed model as good as possible.**
 
-Piscine individuelle de l'Intelligence Lab de l'ECE Paris, du 16 octobre au 16 novembre 2026. Sujet complet : [`docs/SUJET.md`](docs/SUJET.md).
+Individual project for the ECE Paris Intelligence Lab (October to November 2026). In the final competition, the model and the compute budget were the same for everyone: only the data could make a difference.
 
-## Objectifs
+## Results
 
-| Bloc | Livrable | Métrique |
-|---|---|---|
-| 1. Mini-GPT from scratch | Autograd `Value`, bigramme, tokenizer BPE, transformer décodeur, entraînement sur Molière | BPB sur la validation, 5 échantillons |
-| 2. Pipeline de données | Collecte (Common Crawl + sources FR), nettoyage, déduplication, filtrage qualité, masquage PII | Rapport d'ablation : brut vs nettoyé vs complet |
-| 3. Compétition | Dataset final + tokenizer 8 192, entraîné avec la config figée du kit | BPB sur le test set caché |
+Same model, same 100M training tokens, only the data (and the tokenizer trained on it) changes. Measured in **bits per byte (BPB)** on the public validation set. Lower is better.
 
-Le BPB (bits par octet) mesure combien de bits le modèle utilise en moyenne pour encoder chaque octet UTF-8 du texte. Il ne dépend pas du tokenizer, ce qui permet de comparer tous les participants. Plus c'est bas, mieux c'est.
+| Training data | BPB | Gain |
+|---|---:|---:|
+| Raw text | 1.3538 | |
+| + cleaning and language filtering | 1.3340 | −0.0198 |
+| + deduplication and quality filters | 1.3304 | −0.0036 |
+| + new sources (Project Gutenberg, Wikinews) | 1.3028 | −0.0276 |
+| + repaired line breaks in the books | 1.2905 | −0.0123 |
+| + tokenizer trained on the new mix | 1.2874 | −0.0031 |
+| **+ many book excerpts instead of a few whole books** | **1.2767** | **−0.0107** |
 
-## Avancement
+**What I learned:** cleaning and source diversity did most of the work. Gaps under about 0.005 BPB are within the noise I measured between runs, so I don't read much into them. The final recipe was confirmed with a second seed (1.2786). The score on the hidden test set is not known.
 
-| Bloc | État |
-|---|---|
-| Mini-GPT | Terminé |
-| Pipeline | Collecte implémentée et vérifiée sur échantillons |
-| Compétition | À faire |
+## What's inside
 
-Détail et prochaines étapes : [`docs/STATUS.md`](docs/STATUS.md). Journal des essais : [`Kaggle submissions/LOG.md`](Kaggle%20submissions/LOG.md).
+### 1. A GPT, piece by piece
 
-## Structure
+- A tiny autograd engine, with gradients checked against PyTorch
+- A bigram baseline and a byte-level BPE tokenizer
+- A decoder-only transformer with causal multi-head attention, in PyTorch
 
+Trained on Molière's plays, it went from 3.35 BPB (bigram) to **1.82**, then **1.41** after pre-training on my own dataset.
+
+### 2. A data pipeline
+
+```mermaid
+flowchart LR
+    A[Common Crawl<br>+ open sources] --> B[Clean<br>+ language ID]
+    B --> C[Deduplicate<br>exact + MinHash/LSH]
+    C --> D[Quality<br>filters]
+    D --> E[Mix sources]
+    E --> F[Tokenize<br>BPE 8,192]
+    F --> G[Train<br>+ evaluate]
 ```
-├── docs/           SUJET.md (sujet officiel), STATUS.md (avancement)
-├── kit/            kit de départ officiel, non modifié, non versionné
-├── minigpt/        bloc 1 : autograd, bigramme, BPE, transformer, entraînement
-├── pipeline/       bloc 2 : collecte → nettoyage → dédup → qualité → PII → dataset final
-├── scripts/        utilitaires (téléchargement du corpus Molière depuis Wikisource)
-├── sources/        une fiche par source (origine, licence, volume, période, risques)
-├── data/           données brutes, intermédiaires et finales, non versionnées
-├── Kaggle submissions/    journal des essais (LOG.md) et configs d'ablation
-├── report/         rapport d'ablation et datasheet du dataset
-└── tests/          tests (autograd contre PyTorch, BPE, BPB, étapes du pipeline)
-```
 
-## Reproduire
+Every step had to prove its worth in an ablation study. Personal-data masking was built and tested too, but it showed no measurable gain and is not in the final dataset.
 
-Prérequis : [uv](https://docs.astral.sh/uv/).
+Final mix: 40% Wikipedia, 25% Gutenberg, 15% Common Crawl, 15% French National Assembly debates, 5% Wikinews.
+
+## Run it
+
+Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv sync                                 # environnement Python 3.12 + dépendances
-uv run python scripts/fetch_moliere.py  # corpus Molière (33 pièces) depuis Wikisource
-uv run pytest                           # tests
-uv run --no-sync python -m pipeline.collect --sample  # vérification bornée
-uv run --no-sync python -m pipeline.collect           # collecte complète (plusieurs dizaines de Gio)
+uv sync                                               # Python 3.12 and dependencies
+uv run python scripts/fetch_moliere.py                # Molière corpus, from Wikisource
+uv run pytest                                         # tests
+uv run python -m pipeline.regenerate --mix M4 --dry-run   # show the pipeline steps
 ```
 
-Les autres commandes seront ajoutées au fur et à mesure que le code existe. Objectif : une seule commande pour regénérer le dataset final, graines fixées, hash publié à chaque soumission.
+Without `--dry-run`, the last command downloads and processes tens of gigabytes.
 
-## Données et licences
+## Repository
 
-Chaque source utilisée a sa fiche dans [`sources/`](sources/). Les données elles-mêmes ne sont pas versionnées. Les données personnelles sont masquées avant l'entraînement. La datasheet du dataset final suit *Datasheets for Datasets* (Gebru et al. 2018) : [`report/datasheet.md`](report/datasheet.md).
+| Folder | Content |
+|---|---|
+| [`minigpt/`](minigpt) | Autograd, bigram, BPE, transformer, training |
+| [`pipeline/`](pipeline) | Collection, cleaning, deduplication, quality, mixing |
+| [`report/`](report) | Ablation report, dataset datasheet, training curves |
+| [`sources/`](sources) | One sheet per data source: origin, licence, risks |
+| [`Kaggle submissions/`](Kaggle%20submissions) | Log of every training run |
+| [`tests/`](tests) | Tests for the model and the pipeline |
+
+Code comments and reports are in French. Start with the [ablation report](report/ablation.md) or the [datasheet](report/datasheet.md).
 
 ## Licence
 
-Code sous licence MIT ([`LICENSE`](LICENSE)). Les données gardent la licence de leur source.
+Code under the [MIT licence](LICENSE). Datasets are not included and keep the licence of their source.
